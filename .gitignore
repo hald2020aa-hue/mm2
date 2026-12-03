@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.venv/
+.grabit/
+*.part
+*.zip
+.DS_Store
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+
+# أسرار ومفاتيح التوقيع — لا تُرفع أبدًا
+*.keystore
+*.jks
+keystore.properties
+android/local.properties
+local.properties
+.gradle/
+.idea/
+.kotlin/
+build/
