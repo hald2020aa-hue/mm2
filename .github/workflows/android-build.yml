@@ -33,8 +33,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # runner ubuntu-latest يحوي Android SDK مثبَّتًا (ANDROID_HOME). استخدام android-actions/setup-android
+      # يتعارض مع cmdline-tools المثبَّتة (فشل sdkmanager)، فنكتفي بقبول التراخيص ليحمّل AGP ما ينقص.
+      - name: Accept Android SDK licenses
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          ls "$ANDROID_HOME/platforms" || true
 
       - uses: gradle/actions/setup-gradle@v4
 
