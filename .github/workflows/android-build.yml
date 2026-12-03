@@ -45,6 +45,11 @@ jobs:
 
       # لا حاجة إلى NDK: المشروع بلا كود native، ومكتبات yt-dlp/ffmpeg تأتي مبنية مسبقًا كملفات .so
 
+      # python -I يتجاهل user-site، لذا نستخدم setup-python (تثبيت pip في بيئة الـ toolcache) كما في test.yml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Python tests (server mirror, no network)
         run: |
           pip install flask
