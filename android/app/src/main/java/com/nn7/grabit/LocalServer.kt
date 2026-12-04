@@ -87,6 +87,9 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
         }
     }
 
+    private fun extrasOf(b: JSONObject): Extras =
+        if (b.optJSONObject("extras") != null) Extras.fromJson(b.optJSONObject("extras")) else Prefs.extrasDefaults()
+
     private fun body(session: IHTTPSession): JSONObject {
         val m = HashMap<String, String>()
         session.parseBody(m)
@@ -110,7 +113,8 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
             .put("engine", if (Engine.isReady) Engine.version().ifEmpty { "yt-dlp" } else JSONObject.NULL)
             .put("engine_state", if (Engine.isReady) "ready" else Engine.error ?: "starting")
             .put("ffmpeg", Engine.isReady).put("download_dir", Prefs.DIR).put("native", true)
-            .put("app", "SSS ROCKET").put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.GIT_SHA))
+            .put("app", "SSS ROCKET").put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.GIT_SHA)
+            .put("features", JSONArray(FEATURES)))
 
         // ── معلومات وبحث ──
         if (get && uri == "/api/info") {
@@ -135,19 +139,46 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
             Prefs.lastOption = option
             val dup = Jobs.findActive(url, option)
             if (dup != null) return json(JSONObject().put("id", dup.id).put("duplicate", true))
-            return json(JSONObject().put("id", Jobs.add(url, option).id).put("duplicate", false), Response.Status.CREATED)
+            val x = extrasOf(b)
+            return json(JSONObject().put("id", Jobs.add(url, option, x).id).put("duplicate", false), Response.Status.CREATED)
+        }
+        if (post && uri == "/api/download-batch") {
+            val b = body(session)
+            val option = b.optString("option")
+            if (!Engine.validOption(option)) return err("خيار تنزيل غير صالح")
+            val items = b.optJSONArray("items") ?: return err("لا توجد عناصر")
+            if (items.length() == 0) return err("لا توجد عناصر")
+            if (items.length() > 300) return err("الحد الأقصى 300 عنصر في الدفعة")
+            Prefs.lastOption = option
+            val x = extrasOf(b)
+            val ids = JSONArray()
+            var added = 0
+            var dups = 0
+            for (i in 0 until items.length()) {
+                val it = items.optJSONObject(i) ?: continue
+                val url = try { cleanUrl(it.optString("url")) } catch (_: UserError) { continue }
+                if (Jobs.findActive(url, option) != null) { dups++; continue }
+                val dur = it.optDouble("duration", 0.0).let { d -> if (d.isNaN()) 0.0 else d }
+                ids.put(Jobs.add(url, option, x, it.optString("title").ifEmpty { null }, it.optString("thumbnail").ifEmpty { null }, dur).id)
+                added++
+            }
+            return json(JSONObject().put("ids", ids).put("added", added).put("duplicates", dups), Response.Status.CREATED)
+        }
+        if (get && uri == "/api/playlist") {
+            val u = cleanUrl(q["url"]?.firstOrNull())
+            return json(Engine.playlist(u, 500))
         }
         if (post && uri == "/api/jobs/resume-all") return json(JSONObject().put("count", Jobs.resumeAll()))
         if (post && uri == "/api/links") {
             // يستخرج الروابط الصالحة من نص مشاركة (مع إزالة التكرار) ويُرجع اسم الموقع لكل رابط
             val b = body(session)
-            val urls = Share.extractUrls(listOf(b.optString("text"), b.optString("subject")))
+            val urls = Share.extractUrls(listOf(b.optString("text"), b.optString("subject")), b.optInt("max", 20).coerceIn(1, 300))
             val a = JSONArray()
             for (u in urls) a.put(JSONObject().put("url", u).put("site", Share.siteName(u)))
             return json(JSONObject().put("links", a))
         }
         if (get && uri == "/api/jobs") return json(JSONObject().put("jobs", Jobs.list()))
-        Regex("^/api/jobs/([0-9a-f]+)(/cancel|/retry|/pause|/resume)?$").find(uri)?.let { m ->
+        Regex("^/api/jobs/([0-9a-f]+)(/cancel|/retry|/pause|/resume|/start-now|/log)?$").find(uri)?.let { m ->
             val id = m.groupValues[1]
             if (Jobs.get(id) == null) return err("غير موجود", 404)
             when {
@@ -156,12 +187,56 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
                     return if (Jobs.pause(id)) json(JSONObject().put("ok", true)) else err("لا يمكن إيقاف هذه المهمة مؤقتًا")
                 post && m.groupValues[2] == "/resume" ->
                     return if (Jobs.resume(id)) json(JSONObject().put("ok", true)) else err("لا يمكن استئناف هذه المهمة")
+                post && m.groupValues[2] == "/start-now" ->
+                    return if (Jobs.startNow(id)) json(JSONObject().put("ok", true)) else err("المهمة ليست مجدولة")
+                get && m.groupValues[2] == "/log" -> {
+                    val j = Jobs.get(id)!!
+                    return json(JSONObject().put("log", j.logText()).put("has_log", j.hasLog()))
+                }
                 post && m.groupValues[2] == "/retry" ->
                     return if (Jobs.retry(id)) json(JSONObject().put("ok", true)) else err("لا يمكن إعادة هذه المهمة")
                 del && m.groupValues[2].isEmpty() ->
                     return if (Jobs.remove(id)) json(JSONObject().put("ok", true)) else err("أوقف التنزيل أولًا")
             }
         }
+
+        // ── مصادر مراقَبة ──
+        if (get && uri == "/api/sources") return json(JSONObject().put("sources", Sources.list()))
+        if (post && uri == "/api/sources") {
+            val b = body(session)
+            val option = b.optString("option")
+            if (!Engine.validOption(option)) return err("خيار تنزيل غير صالح")
+            val s = Sources.add(cleanUrl(b.optString("url")), option, extrasOf(b), b.optInt("interval_h", 6))
+            return json(s.toJson(), Response.Status.CREATED)
+        }
+        Regex("^/api/sources/([0-9a-f]{12})(/check)?$").find(uri)?.let { m ->
+            val id = m.groupValues[1]
+            when {
+                del && m.groupValues[2].isEmpty() -> { Sources.delete(id); return json(JSONObject().put("ok", true)) }
+                post && m.groupValues[2].isEmpty() -> return json(Sources.update(id, body(session)).toJson())
+                post && m.groupValues[2] == "/check" -> { val r = Sources.check(id); return json(JSONObject().put("new", r.first).put("queued", r.second)) }
+            }
+        }
+
+        // ── قوالب الأوامر ──
+        if (get && uri == "/api/templates") return json(JSONObject().put("templates", Templates.toJson()))
+        if (post && uri == "/api/templates") {
+            val b = body(session)
+            return json(Templates.save(b.optString("id").ifEmpty { null }, b.optString("name"), b.optString("content")).toJson(), Response.Status.CREATED)
+        }
+        if (post && uri == "/api/templates/preview") {
+            val f = ExtraArgs.filterTemplate(ExtraArgs.tokenize(body(session).optString("content")))
+            return json(JSONObject().put("args", JSONArray(f.args)).put("blocked", JSONArray(f.blocked)))
+        }
+        Regex("^/api/templates/([0-9a-f]{12})$").find(uri)?.let { m ->
+            if (del) { Templates.delete(m.groupValues[1]); return json(JSONObject().put("ok", true)) }
+        }
+
+        // ── نسخ احتياطي وكاش ──
+        if (get && uri == "/api/backup") return json(JSONObject().put("data", Backup.export().toString(2)).put("filename", "sss-rocket-backup.json"))
+        if (post && uri == "/api/restore") return json(Backup.restore(body(session).optString("data")))
+        if (get && uri == "/api/cache") return json(Cache.stats())
+        if (post && uri == "/api/cache/clear") return json(JSONObject().put("freed", Cache.clear()))
 
         // ── Cookies ──
         if (get && uri == "/api/cookies") return json(JSONObject().put("enabled", Prefs.cookiesEnabled).put("items", Cookies.list()))
@@ -247,6 +322,8 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
     }
 
     companion object {
+        val FEATURES = listOf("extras", "playlist", "batch", "schedule", "sources", "templates", "logs", "backup", "cache", "lyrics", "incognito", "automation")
+
         fun create(ctx: Context): LocalServer {
             // منفذ ثابت قدر الإمكان كي يبقى localStorage (اختياراتك الأخيرة) بين مرات التشغيل
             val port = try { ServerSocket(38417).use { it.localPort } } catch (_: Exception) { ServerSocket(0).use { it.localPort } }

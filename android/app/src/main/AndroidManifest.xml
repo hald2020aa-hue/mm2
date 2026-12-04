@@ -81,6 +81,19 @@
             android:name=".NotifActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".ScheduleReceiver"
+            android:exported="false" />
+
+        <!-- أتمتة اختيارية: لا تعمل إلا إذا فعّلها المستخدم من الإعدادات -->
+        <receiver
+            android:name=".AutomationReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.nn7.grabit.action.DOWNLOAD" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".KeepAliveService"
             android:exported="false"

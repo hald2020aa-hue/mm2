@@ -9,7 +9,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * قاعدة بيانات SQLite لحالة التنزيلات (تبقى بعد إغلاق التطبيق وإعادة تشغيل الهاتف).
  * لا تُخزَّن هنا قيم Cookies أبدًا: فقط اسم الملف المستخدم وحالته.
  */
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "sss_downloads.db", null, 1) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "sss_downloads.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE jobs(
@@ -19,13 +19,20 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "sss_downloads.db", null, 1) {
               error TEXT, detail TEXT, created REAL, updated INTEGER,
               attempt INTEGER, fail_kind TEXT, next_retry INTEGER, site TEXT,
               cookie_label TEXT, cookie_state TEXT, src_id TEXT, src_duration REAL,
-              restarts INTEGER, restart_reason TEXT, merge INTEGER
+              restarts INTEGER, restart_reason TEXT, merge INTEGER,
+              extras TEXT, scheduled_at INTEGER, files TEXT, log TEXT
             )"""
         )
         db.execSQL("CREATE INDEX jobs_status ON jobs(status)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
+        if (o < 2) {
+            // v0.6: خيارات متقدمة، جدولة، عدة ملفات ناتجة، سجل التنزيل
+            for (c in listOf("extras TEXT", "scheduled_at INTEGER", "files TEXT", "log TEXT"))
+                try { db.execSQL("ALTER TABLE jobs ADD COLUMN $c") } catch (_: Exception) {}
+        }
+    }
 
     fun upsert(j: Job) {
         val v = ContentValues()
@@ -38,6 +45,8 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "sss_downloads.db", null, 1) {
         v.put("cookie_label", j.cookieLabel); v.put("cookie_state", j.cookieState); v.put("src_id", j.srcId)
         v.put("src_duration", j.srcDuration); v.put("restarts", j.restarts); v.put("restart_reason", j.restartReason)
         v.put("merge", if (j.merge) 1 else 0)
+        v.put("extras", j.extras.toJson().toString()); v.put("scheduled_at", j.scheduledAt)
+        v.put("files", org.json.JSONArray(j.files).toString()); v.put("log", j.logText())
         try { writableDatabase.insertWithOnConflict("jobs", null, v, SQLiteDatabase.CONFLICT_REPLACE) } catch (_: Exception) {}
     }
 
@@ -76,6 +85,10 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "sss_downloads.db", null, 1) {
                     j.site = s("site") ?: ""; j.cookieLabel = s("cookie_label"); j.cookieState = s("cookie_state")
                     j.srcId = s("src_id"); j.srcDuration = d("src_duration"); j.restarts = l("restarts").toInt()
                     j.restartReason = s("restart_reason"); j.merge = l("merge") != 0L
+                    j.extras = try { Extras.fromJson(org.json.JSONObject(s("extras") ?: "{}")) } catch (_: Exception) { Extras() }
+                    j.scheduledAt = l("scheduled_at")
+                    j.files = try { org.json.JSONArray(s("files") ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) } } } catch (_: Exception) { emptyList() }
+                    s("log")?.let { j.setLog(it) }
                     j.started = true
                     out.add(j)
                 }

@@ -54,6 +54,21 @@ class Job(val id: String, val url: String, val option: String, @Volatile var lab
     @Volatile var verify = false            // تحقق من هوية الملف قبل الاستئناف
     @Volatile var token = 0L
 
+    // ── الميزات المتقدمة ──
+    @Volatile var extras: Extras = Extras()
+    @Volatile var scheduledAt = 0L          // موعد البدء المجدول (ms)، 0 = غير مجدول
+    @Volatile var files: List<String> = emptyList()   // كل الملفات المحفوظة (وسائط + ترجمات/كلمات)
+    @Volatile var incognito = false         // لا يُحفظ في القاعدة ولا تُحفظ سجلاته
+
+    private val logBuf = StringBuilder()
+    fun appendLog(line: String) = synchronized(logBuf) {
+        logBuf.append(line.trimEnd()).append('\n')
+        if (logBuf.length > 60_000) logBuf.delete(0, logBuf.length - 48_000)
+    }
+    fun logText(): String = synchronized(logBuf) { logBuf.toString() }
+    fun setLog(t: String) = synchronized(logBuf) { logBuf.setLength(0); logBuf.append(t.takeLast(60_000)) }
+    fun hasLog(): Boolean = synchronized(logBuf) { logBuf.isNotEmpty() }
+
     fun toJson(partial: Long = 0L): JSONObject {
         val fk = failKind?.let { k -> Fail.values().firstOrNull { it.name == k } }
         return JSONObject()
@@ -68,6 +83,8 @@ class Job(val id: String, val url: String, val option: String, @Volatile var lab
             .put("site", site).put("cookie_label", cookieLabel ?: JSONObject.NULL).put("cookie_state", cookieState ?: JSONObject.NULL)
             .put("restarts", restarts).put("restart_reason", restartReason ?: JSONObject.NULL)
             .put("partial", partial).put("resumable", partial > 0 && status != "done" && status != "canceled")
+            .put("extras", extras.toJson()).put("scheduled_at", scheduledAt).put("files", JSONArray(files))
+            .put("has_log", hasLog()).put("incognito", incognito)
     }
 }
 
@@ -77,7 +94,7 @@ object Jobs {
     private lateinit var db: Db
     private val main = Handler(Looper.getMainLooper())
     private var lastActive = -1
-    private val live = setOf("queued", "downloading", "processing", "waiting", "paused")
+    private val live = setOf("queued", "downloading", "processing", "waiting", "paused", "scheduled")
 
     // ───────── التحميل والاستعادة ─────────
     fun load(ctx: Context) {
@@ -98,6 +115,7 @@ object Jobs {
             jobs[j.id] = j
         }
         db.prune(200)
+        armSchedule()
     }
 
     /** ترحيل مرة واحدة من jobs.json القديم إلى قاعدة البيانات. */
@@ -125,7 +143,7 @@ object Jobs {
         } catch (_: Exception) {}
     }
 
-    private fun save(j: Job) { db.upsert(j) }
+    private fun save(j: Job) { if (!j.incognito) db.upsert(j) }
 
     // ───────── الشبكة ─────────
     private fun cm() = App.instance.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -183,10 +201,14 @@ object Jobs {
     fun findActive(url: String, option: String): Job? =
         jobs.values.firstOrNull { it.option == option && key(it.url) == key(url) && it.status in live }
 
-    fun add(url: String, option: String): Job {
+    fun add(
+        url: String, option: String, extras: Extras = Extras(), title: String? = null,
+        thumbnail: String? = null, duration: Double = 0.0,
+    ): Job {
         findActive(url, option)?.let { return it }
         val meta = Engine.cachedInfo(url)
         var label = Engine.fallbackLabel(option)
+        if (option.startsWith("x:")) Templates.get(option.removePrefix("x:"))?.let { label = it.name }
         var merge = true
         var estimate = 0L
         meta?.optJSONArray("options")?.let { a ->
@@ -200,25 +222,80 @@ object Jobs {
         val j = Job(UUID.randomUUID().toString().replace("-", "").take(12), url, option, label, if (option.startsWith("a:")) "audio" else "video")
         j.merge = merge
         j.total = estimate
+        j.extras = extras
+        j.incognito = Prefs.incognito
         j.site = Share.siteName(url)
+        if (!title.isNullOrBlank()) j.title = title
+        if (!thumbnail.isNullOrBlank()) j.thumbnail = thumbnail
+        if (duration > 0) { j.duration = duration; j.srcDuration = duration }
         meta?.let {
-            j.title = it.optString("title", url); j.thumbnail = it.optString("thumbnail")
-            j.duration = it.optDouble("duration", 0.0).let { d -> if (d.isNaN()) 0.0 else d }
+            j.title = if (!title.isNullOrBlank()) title else it.optString("title", url)
+            if (j.thumbnail.isEmpty()) j.thumbnail = it.optString("thumbnail")
+            if (j.duration <= 0) j.duration = it.optDouble("duration", 0.0).let { d -> if (d.isNaN()) 0.0 else d }
             j.srcId = it.optString("id").ifEmpty { null }; j.srcDuration = j.duration
+        }
+        val now = System.currentTimeMillis()
+        if (extras.schedule > now + 5_000) {
+            j.status = "scheduled"; j.scheduledAt = extras.schedule; j.started = true
+            j.note = "مجدول للبدء لاحقًا"
         }
         jobs[j.id] = j
         save(j)
-        pump()
+        if (j.status == "scheduled") { armSchedule(); notifyActive() } else pump()
         return j
+    }
+
+    // ───────── الجدولة الزمنية ─────────
+    /** يبدأ المهام المجدولة التي حان موعدها؛ يُستدعى من المؤقت والمُنبّه (ScheduleReceiver). */
+    fun tick() {
+        val now = System.currentTimeMillis()
+        var any = false
+        for (j in jobs.values) if (j.status == "scheduled" && j.scheduledAt <= now + 1000) {
+            j.status = "queued"; j.started = false; j.scheduledAt = 0; j.note = null
+            j.created = now / 1000.0
+            save(j); any = true
+        }
+        if (any) pump()
+        armSchedule()
+    }
+
+    fun startNow(id: String): Boolean {
+        val j = jobs[id] ?: return false
+        if (j.status != "scheduled") return false
+        j.scheduledAt = 0
+        tick()
+        return true
+    }
+
+    private var tickPosted = false
+
+    /** مؤقت داخل العملية + منبّه غير دقيق (لا يحتاج إذنًا خاصًا) يوقظ العملية عند أقرب موعد. */
+    private fun armSchedule() {
+        val next = jobs.values.filter { it.status == "scheduled" }.minOfOrNull { it.scheduledAt } ?: return
+        val wait = maxOf(1000L, next - System.currentTimeMillis())
+        synchronized(lock) {
+            if (!tickPosted) {
+                tickPosted = true
+                main.postDelayed({ tickPosted = false; tick() }, minOf(wait, 60_000L))
+            }
+        }
+        try {
+            val am = App.instance.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+            val pi = android.app.PendingIntent.getBroadcast(
+                App.instance, 7, android.content.Intent(App.instance, ScheduleReceiver::class.java),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
+            am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, next, pi)
+        } catch (_: Exception) {}
     }
 
     // ───────── أوامر المستخدم ─────────
     fun cancel(id: String) {
         val j = jobs[id] ?: return
         when (j.status) {
-            "queued", "paused", "waiting" -> {
+            "queued", "paused", "waiting", "scheduled" -> {
                 j.token++
-                j.status = "canceled"; j.started = true; j.pause = false; j.note = null; j.nextRetry = 0
+                j.status = "canceled"; j.started = true; j.pause = false; j.note = null; j.nextRetry = 0; j.scheduledAt = 0
                 tmpDir(id).deleteRecursively()
                 save(j); Notifier.dismiss(App.instance, id); notifyActive(); pump()
             }
@@ -409,12 +486,22 @@ object Jobs {
             if (mustVerify) verifyIdentity(j, tmp)
             j.verify = false
             save(j)
-            val out = Engine.download(j, tmp)
+            val outs = Engine.download(j, tmp)
             j.status = "processing"; j.progress = 99.0; j.speed = 0; j.eta = null
-            val saved = Media.export(App.instance, out)
-            j.filename = saved
-            j.size = out.length(); j.total = j.size; j.downloaded = j.size; j.totalExact = true
+            if (j.extras.lyrics && j.kind == "audio") fetchLyrics(j, outs.first(), tmp)
+            val sub = when (Prefs.subfolder) {
+                "site" -> j.site.ifBlank { "other" }
+                "type" -> if (j.kind == "audio") "Audio" else "Video"
+                else -> null
+            }
+            val saved = ArrayList<String>()
+            for (f in outs) saved.add(Media.export(App.instance, f, sub))
+            for (f in Engine.sidecars(tmp)) try { saved.add(Media.export(App.instance, f, sub)) } catch (_: Exception) {}
+            j.files = saved
+            j.filename = saved.first()
+            j.size = outs.sumOf { it.length() }; j.total = j.size; j.downloaded = j.size; j.totalExact = true
             j.progress = 100.0; j.status = "done"; j.failKind = null; j.attempt = 0; j.nextRetry = 0
+            j.appendLog("✔ تم الحفظ: " + saved.joinToString("، "))
         } catch (_: CancelledException) {
             if (j.pause && !j.cancel) { j.status = "paused"; j.error = null } else { j.status = "canceled"; j.error = null }
         } catch (e: UserError) {
@@ -433,9 +520,20 @@ object Jobs {
         }
     }
 
+    /** كلمات الأغنية بجانب الملف الصوتي (lrclib.net). فشلها لا يُفشل التنزيل. */
+    private fun fetchLyrics(j: Job, main: File, tmp: File) {
+        try {
+            val text = Lyrics.fetch(j.extras.title.ifEmpty { j.title }, j.extras.artist, j.duration)
+            if (text == null) { j.appendLog("• لم تُوجد كلمات لهذه الأغنية"); return }
+            File(tmp, main.nameWithoutExtension + ".lrc").writeText(text)
+            j.appendLog("• تمت إضافة الكلمات (.lrc)")
+        } catch (e: Exception) { j.appendLog("• تعذّر جلب الكلمات: ${e.message}") }
+    }
+
     /** يصنّف الفشل ثم يقرّر: إعادة تلقائية بتأخير تصاعدي، أو بدء نظيف، أو خطأ نهائي مع السبب. */
     private fun failed(j: Job, tmp: File, raw: String, userMsg: String?) {
         val kind = Failure.classify(raw, j.cookieState == "used")
+        j.appendLog("✖ [${kind.name}] " + raw.take(600))
         j.failKind = kind.name
         j.detail = raw.take(1500)
         val gained = partialBytes(j.id) - j.resumeBytes

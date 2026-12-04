@@ -53,13 +53,49 @@ object Prefs {
         get() = sp.getLong("last_engine_update", 0L)
         set(v) = sp.edit().putLong("last_engine_update", v).apply()
 
+    /** وضع التخفّي: لا تُحفظ المهام ولا السجلات في قاعدة البيانات. */
+    var incognito: Boolean
+        get() = sp.getBoolean("incognito", false)
+        set(v) = sp.edit().putBoolean("incognito", v).apply()
+    /** none | site | type : تنظيم الملفات في مجلدات فرعية داخل «التنزيلات/Grabit». */
+    var subfolder: String
+        get() = sp.getString("subfolder", "none")!!
+        set(v) = sp.edit().putString("subfolder", v).apply()
+    /** قالب اسم الملف الافتراضي (فارغ = الافتراضي). */
+    var filenameTemplate: String
+        get() = sp.getString("filename_template", "")!!
+        set(v) = sp.edit().putString("filename_template", v).apply()
+    var extrasDefaultJson: String
+        get() = sp.getString("extras_default", "{}")!!
+        set(v) = sp.edit().putString("extras_default", v).apply()
+    /** السماح لتطبيقات أخرى (Tasker…) ببدء تنزيل عبر Intent. معطّل افتراضيًا. */
+    var automation: Boolean
+        get() = sp.getBoolean("automation", false)
+        set(v) = sp.edit().putBoolean("automation", v).apply()
+
+    fun extrasDefaults(): Extras = try { Extras.fromJson(JSONObject(extrasDefaultJson)).asDefaults() } catch (_: Exception) { Extras() }
+
+    /** خيار التنزيل الافتراضي من الإعدادات (للأتمتة والتنزيل المباشر). */
+    fun defaultOption(): String =
+        if (defaultKind == "audio") "a:$audioFormat" else if (videoHeight == 0) "v:best" else "v:$videoHeight"
+
     fun toJson(): JSONObject = JSONObject().put("download_dir", DIR).put("default_kind", defaultKind)
         .put("video_height", videoHeight).put("audio_format", audioFormat).put("max_parallel", maxParallel)
         .put("theme", theme).put("wifi_only", wifiOnly).put("limit_kbps", limitKbps)
         .put("cookies_enabled", cookiesEnabled).put("share_mode", shareMode).put("max_retries", maxRetries).put("auto_resume", autoResume)
         .put("last_option", lastOption)
+        .put("incognito", incognito).put("subfolder", subfolder).put("filename_template", filenameTemplate)
+        .put("extras_default", extrasDefaults().toJson()).put("automation", automation)
 
     fun update(b: JSONObject) {
+        if (b.has("incognito")) incognito = b.optBoolean("incognito")
+        if (b.optString("subfolder") in setOf("none", "site", "type")) subfolder = b.getString("subfolder")
+        if (b.has("filename_template")) {
+            val t = b.optString("filename_template").trim()
+            if (t.isEmpty() || ExtraArgs.validTemplate(t)) filenameTemplate = t
+        }
+        b.optJSONObject("extras_default")?.let { extrasDefaultJson = Extras.fromJson(it).asDefaults().toJson().toString() }
+        if (b.has("automation")) automation = b.optBoolean("automation")
         if (b.optString("default_kind") in setOf("video", "audio")) defaultKind = b.getString("default_kind")
         val h = b.optInt("video_height", -1)
         if (h == 0 || h in 144..4320) videoHeight = h   // 0 = أفضل جودة متاحة تلقائيًا

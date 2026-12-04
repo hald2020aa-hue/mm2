@@ -330,7 +330,7 @@ object Engine {
     }
 
     // ───────── التنزيل ─────────
-    private val optionRe = Regex("^(a:(best|m4a|opus|aac|flac|wav)|a:mp3:(128|192|320)|v:(\\d{3,4}|best))$")
+    private val optionRe = Regex("^(a:(best|m4a|opus|aac|flac|wav)|a:mp3:(128|192|320)|v:(\\d{3,4}|best)|x:[0-9a-f]{12})$")
     fun validOption(o: String) = optionRe.matches(o)
 
     /**
@@ -362,6 +362,7 @@ object Engine {
     fun fallbackLabel(option: String): String {
         val p = option.split(":")
         return when {
+            p[0] == "x" -> "قالب مخصص"
             option == "v:best" -> "أفضل جودة"
             p[0] == "v" -> "${p.getOrElse(1) { "" }}p"
             option == "a:best" -> "أفضل جودة صوت"
@@ -390,60 +391,91 @@ object Engine {
 
     private val streamFileRe = Regex("""\.f\d+\.[A-Za-z0-9]+$""")
 
-    /** يُنزّل إلى مجلد مؤقت ويُرجع الملف الناتج. لا يمسح المجلد: yt-dlp يستأنف الملفات الجزئية. */
-    fun download(job: Job, tmp: File): File {
+    /** خطة أوامر مرور واحد: خيارات سطر الأوامر + خيارات ملف الإعداد (دالة خالصة قابلة للاختبار على JVM). */
+    class Plan(val cli: List<List<String>>, val config: List<List<String>>)
+
+    fun plan(
+        option: String, e: Extras, tmpPath: String, limitKbps: Int, defaultTemplate: String,
+        cut: String?, passNo: Int, custom: List<String>?,
+    ): Plan {
+        val cli = ArrayList<List<String>>()
+        cli.add(listOf("--no-playlist"))
+        cli.add(listOf("--no-warnings"))
+        cli.add(listOf("--newline"))
+        cli.add(listOf("--no-mtime"))
+        cli.add(listOf("--embed-metadata"))
+        cli.add(listOf("--concurrent-fragments", "4"))
+        cli.add(listOf("--socket-timeout", "20"))
+        // استئناف وإعادة محاولة داخل العملية (المحاولات الأطول وبتأخير تصاعدي تتولاها Jobs)
+        cli.add(listOf("--continue"))
+        cli.add(listOf("--no-overwrites"))
+        cli.add(listOf("--retries", "6"))
+        cli.add(listOf("--extractor-retries", "3"))
+        cli.add(listOf("--fragment-retries", "6"))
+        cli.add(listOf("--file-access-retries", "3"))
+        cli.add(listOf("--abort-on-unavailable-fragments"))   // لا ملف ناقص بصمت: يفشل ثم يُستأنف
+        if (limitKbps > 0) cli.add(listOf("--limit-rate", "${limitKbps}K"))
+        val base = ExtraArgs.outputBase(e.template.ifEmpty { defaultTemplate }, passNo, cut != null)
+        cli.add(listOf("-o", "$tmpPath/$base.%(ext)s"))
+        if (!option.startsWith("x:")) cli.addAll(optionArgs(option))
+        if (cut != null) {
+            cli.add(listOf("--download-sections", "*$cut"))
+            if (e.forceKeyframes) cli.add(listOf("--force-keyframes-at-cuts"))
+        }
+        val cfg = ArrayList<List<String>>()
+        // خيار مكرر بقيم مختلفة: يمرّ عبر ملف الإعداد (لا نعتمد على سلوك addOption مع تكرار المفتاح)
+        cfg.add(listOf("--retry-sleep", "extractor:exp=1:5"))
+        cfg.add(listOf("--retry-sleep", "http:exp=1:20"))
+        cfg.add(listOf("--retry-sleep", "fragment:exp=1:20"))
+        cfg.addAll(ExtraArgs.extraOptions(option, e))
+        if (e.splitChapters && e.cuts.isEmpty() && !option.startsWith("a:")) cfg.add(listOf("-o", ExtraArgs.chapterTemplate(tmpPath)))
+        if (custom != null && custom.isNotEmpty()) cfg.add(custom)
+        return Plan(cli, cfg)
+    }
+
+    /** رموز القالب المخصص المسموحة (الخطرة محجوبة)، أو null إن لم يكن الخيار قالبًا. */
+    private fun customTokens(option: String): List<String>? {
+        if (!option.startsWith("x:")) return null
+        val t = Templates.get(option.removePrefix("x:")) ?: throw UserError("قالب الأمر المخصص لم يعد موجودًا")
+        return ExtraArgs.filterTemplate(ExtraArgs.tokenize(t.content)).args
+    }
+
+    private val progressLine = Regex("""^\[download\]\s+[\d.]+%""")
+
+    /** يُنزّل إلى مجلد مؤقت ويُرجع الملفات الناتجة (الأكبر أولًا). لا يمسح المجلد: yt-dlp يستأنف الملفات الجزئية. */
+    fun download(job: Job, tmp: File): List<File> {
         val operation = readLockOrThrow()
         try {
             await()
             tmp.mkdirs()
-            val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
+            val cuts = job.extras.cuts
+            val passes = maxOf(1, cuts.size)
+            val expected = if (cuts.isEmpty() && job.option.startsWith("v:") && job.merge) 2 else 1
             // ملفات الدفق المكتملة سابقًا (بلا .part) لا يعيد yt-dlp تنزيلها: نبدأ العدّ من بعدها
-            val doneStreams = (tmp.listFiles() ?: emptyArray()).count { it.isFile && streamFileRe.containsMatchIn(it.name) }
+            val doneStreams = if (cuts.isEmpty()) (tmp.listFiles() ?: emptyArray()).count { it.isFile && streamFileRe.containsMatchIn(it.name) } else 0
             val ck = Cookies.prepare(job.url)
             job.cookieLabel = ck.label.ifEmpty { null }; job.cookieState = ck.state
+            val custom = customTokens(job.option)
             var last: Throwable? = null
             try {
                 for ((attempt, strategy) in attemptsFor(job.url).withIndex()) {
                     if (job.stop) throw CancelledException()
                     if (attempt > 0) { job.progress = 0.0; job.downloaded = 0; job.note = "محاولة استخراج بديلة ($attempt)…" }
-                    val req = buildRequest(job, tmp)
-                    ck.file?.let { req.addOption("--cookies", it.absolutePath) }
-                    applyAttempt(req, strategy)
-                    var stream = if (attempt == 0) minOf(doneStreams, expected - 1) else 0
-                    var lastPct = 0f
-                    var firstCb = true
                     try {
-                        YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
-                            if (job.stop) return@execute
-                            // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
-                            if (progress + 30f < lastPct && stream + 1 < expected) stream++
-                            lastPct = progress
-                            val overall = (stream + progress / 100f) / expected
-                            val pct = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
-                            job.speed = parseSpeed(line)
-                            parseTotal(line)?.let { t -> if (expected == 1) { job.total = t; job.totalExact = true } }
-                            // استئناف حقيقي: إن بدأ yt-dlp بنسبة أقل بكثير مما كان محفوظًا فقد أعاد التنزيل من الصفر
-                            if (firstCb) {
-                                firstCb = false
-                                if (job.resumeBytes > 0 && job.total > 0 && pct / 100.0 * job.total < job.resumeBytes * 0.8) {
-                                    job.restarts++
-                                    job.restartReason = "لم يقبل الخادم الاستئناف من نفس البايت فبدأ التنزيل من جديد"
-                                    job.note = job.restartReason
-                                }
-                            }
-                            job.progress = pct
-                            if (job.total > 0) job.downloaded = (job.total * job.progress / 100.0).toLong()
-                            job.eta = if (eta >= 0) eta else null
-                            if (job.note != job.restartReason) job.note = null
-                            Jobs.onProgress()
+                        for (pass in 0 until passes) {
+                            if (job.stop) throw CancelledException()
+                            if (passes > 1) job.note = "قص المقطع ${pass + 1} من $passes…"
+                            runPass(job, tmp, ck, strategy, if (cuts.isEmpty()) null else cuts[pass], pass, passes, expected,
+                                if (attempt == 0) doneStreams else 0, custom)
                         }
                         if (job.stop) throw CancelledException()
-                        return findOutput(tmp)
+                        return findOutputs(tmp)
                     } catch (e: CancelledException) {
                         throw e
                     } catch (e: Exception) {
                         if (job.stop) throw CancelledException()
                         last = e
+                        job.appendLog("✖ " + rawError(e).take(1200))
                         val kind = Failure.classify(rawError(e), ck.file != null)
                         // أعطال الشبكة/الخادم/التخزين: لا نبدّل العميل ولا نمسح الجزئي؛ سياسة إعادة المحاولة في Jobs
                         if (kind in setOf(Fail.NETWORK, Fail.TIMEOUT, Fail.SERVER, Fail.RATE_LIMIT, Fail.STORAGE, Fail.NO_RESUME, Fail.CORRUPT, Fail.DRM)) break
@@ -462,38 +494,102 @@ object Engine {
         }
     }
 
-    private fun buildRequest(job: Job, tmp: File): YoutubeDLRequest {
+    private fun runPass(
+        job: Job, tmp: File, ck: Cookies.Use, strategy: ExtractorAttempt, cut: String?, pass: Int, passes: Int,
+        expected: Int, doneStreams: Int, custom: List<String>?,
+    ) {
+        val plan = plan(job.option, job.extras, tmp.absolutePath, Prefs.limitKbps, Prefs.filenameTemplate, cut, pass + 1, custom)
         val req = YoutubeDLRequest(job.url)
-        req.addOption("--no-playlist")
-        req.addOption("--no-warnings")
-        req.addOption("--newline")
-        req.addOption("--no-mtime")
-        req.addOption("--embed-metadata")
-        req.addOption("--concurrent-fragments", "4")
-        req.addOption("--socket-timeout", "20")
-        // استئناف وإعادة محاولة داخل العملية (المحاولات الأطول وبتأخير تصاعدي تتولاها Jobs)
-        req.addOption("--continue")
-        req.addOption("--no-overwrites")
-        req.addOption("--retries", "6")
-        req.addOption("--extractor-retries", "3")
-        req.addOption("--retry-sleep", "extractor:exp=1:5")
-        req.addOption("--fragment-retries", "6")
-        req.addOption("--file-access-retries", "3")
-        req.addOption("--retry-sleep", "http:exp=1:20")
-        req.addOption("--retry-sleep", "fragment:exp=1:20")
-        req.addOption("--abort-on-unavailable-fragments")   // لا ملف ناقص بصمت: يفشل ثم يُستأنف
-        if (Prefs.limitKbps > 0) req.addOption("--limit-rate", "${Prefs.limitKbps}K")
-        req.addOption("-o", File(tmp, "%(title).100B [%(id).20B].%(ext)s").absolutePath)
-        for (a in optionArgs(job.option)) if (a.size == 1) req.addOption(a[0]) else req.addOption(a[0], a[1])
-        return req
+        for (a in plan.cli) if (a.size == 1) req.addOption(a[0]) else req.addOption(a[0], a[1])
+        if (plan.config.isNotEmpty()) {
+            // الخيارات متعددة القيم/المتكررة (SponsorBlock، الترجمات، تعديل الوسوم، القوالب) تمرّ عبر ملف إعداد yt-dlp بترتيبها
+            val cfg = File(tmp, "rocket-extras.conf")
+            cfg.writeText(ExtraArgs.configText(plan.config))
+            req.addOption("--config-locations", cfg.absolutePath)
+        }
+        ck.file?.let { req.addOption("--cookies", it.absolutePath) }
+        applyAttempt(req, strategy)
+        job.appendLog("▶ yt-dlp [${pass + 1}/$passes] " + (plan.cli + plan.config).joinToString("  ") { it.joinToString(" ") }.take(2000))
+        var stream = minOf(doneStreams, expected - 1)
+        var lastPct = 0f
+        var firstCb = true
+        val resp = YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
+            if (job.stop) return@execute
+            // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
+            if (progress + 30f < lastPct && stream + 1 < expected) stream++
+            lastPct = progress
+            val inPass = (stream + progress / 100f) / expected
+            val overall = (pass + inPass) / passes
+            val pct = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
+            job.speed = parseSpeed(line)
+            parseTotal(line)?.let { t -> if (expected == 1 && passes == 1) { job.total = t; job.totalExact = true } }
+            // استئناف حقيقي: إن بدأ yt-dlp بنسبة أقل بكثير مما كان محفوظًا فقد أعاد التنزيل من الصفر
+            if (firstCb) {
+                firstCb = false
+                if (job.resumeBytes > 0 && job.total > 0 && pct / 100.0 * job.total < job.resumeBytes * 0.8) {
+                    job.restarts++
+                    job.restartReason = "لم يقبل الخادم الاستئناف من نفس البايت فبدأ التنزيل من جديد"
+                    job.note = job.restartReason
+                }
+            }
+            job.progress = pct
+            if (job.total > 0) job.downloaded = (job.total * job.progress / 100.0).toLong()
+            job.eta = if (eta >= 0) eta else null
+            if (job.note != job.restartReason && passes == 1) job.note = null
+            Jobs.onProgress()
+        }
+        try {
+            val text = resp.out.lineSequence().map { it.replace(ansi, "").trim() }.filter { it.isNotEmpty() && !progressLine.containsMatchIn(it) }.joinToString("\n")
+            if (text.isNotEmpty()) job.appendLog(text.takeLast(3000))
+        } catch (_: Exception) {}
     }
 
-    private fun findOutput(tmp: File): File {
-        val ok = setOf("mp4", "mkv", "webm", "mov", "m4v", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "weba")
-        return tmp.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in ok && !Regex("""\.f\d+\.""").containsMatchIn(it.name) }
-            ?.maxByOrNull { it.length() }
-            ?: throw UserError("لم يُعثر على الملف الناتج")
+    private val mediaExt = setOf("mp4", "mkv", "webm", "mov", "m4v", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "weba")
+
+    /** كل الملفات الوسائطية الناتجة (بلا أجزاء الدفق الوسيطة)، الأكبر أولًا. */
+    private fun findOutputs(tmp: File): List<File> {
+        val l = (tmp.listFiles() ?: emptyArray())
+            .filter { it.isFile && it.extension.lowercase() in mediaExt && !Regex("""\.f\d+\.""").containsMatchIn(it.name) }
+            .sortedByDescending { it.length() }
+        if (l.isEmpty()) throw UserError("لم يُعثر على الملف الناتج")
+        return l
+    }
+
+    /** ملفات جانبية ناتجة (ترجمات/كلمات) تُحفظ بجانب الوسائط. */
+    fun sidecars(tmp: File): List<File> =
+        (tmp.listFiles() ?: emptyArray()).filter { it.isFile && it.extension.lowercase() in setOf("srt", "vtt", "ass", "lrc") }.sortedBy { it.name }
+
+    // ───────── قوائم التشغيل / القنوات ─────────
+    internal fun entryOf(e: JSONObject, index: Int): JSONObject? {
+        val id = e.str("id") ?: ""
+        val ie = (e.str("ie_key") ?: e.str("extractor_key") ?: "").lowercase()
+        if (ie == "youtubetab") return null    // تبويب/قائمة متداخلة لا فيديو
+        var u = e.str("webpage_url") ?: e.str("url") ?: ""
+        if (!u.startsWith("http") && id.isNotEmpty() && ie.contains("youtube")) u = "https://www.youtube.com/watch?v=$id"
+        if (!u.startsWith("http")) return null
+        var th = thumb(e)
+        if (th.isEmpty() && ie.contains("youtube") && id.isNotEmpty()) th = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+        return JSONObject().put("index", index).put("id", id).put("url", u).put("title", e.str("title") ?: "")
+            .put("uploader", e.str("uploader") ?: e.str("channel") ?: "").put("duration", e.num("duration") ?: JSONObject.NULL).put("thumbnail", th)
+    }
+
+    /** عناصر قائمة تشغيل/قناة (مسطّحة وسريعة، حتى [limit] عنصرًا). رابط فيديو مفرد ← count = 1. */
+    fun playlist(url: String, limit: Int = 500): JSONObject {
+        val u = ExtraArgs.normalizeSourceUrl(url)
+        val raw = runJson(u, "--flat-playlist", "--yes-playlist", "--playlist-end", limit.toString())
+        val es = raw.optJSONArray("entries")
+        val entries = JSONArray()
+        if (es == null) {
+            entryOf(raw.put("webpage_url", raw.str("webpage_url") ?: u), 1)?.let { entries.put(it) }
+        } else {
+            var n = 0
+            for (i in 0 until es.length()) {
+                val e = es.optJSONObject(i) ?: continue
+                entryOf(e, n + 1)?.let { entries.put(it); n++ }
+            }
+        }
+        return JSONObject().put("title", raw.str("title") ?: "").put("uploader", raw.str("uploader") ?: raw.str("channel") ?: "")
+            .put("count", entries.length()).put("truncated", es != null && es.length() >= limit).put("entries", entries)
     }
 
     /** قراءة الإصدار؛ لا ننتظر إذا كان تحديث المحرك جارياً. */

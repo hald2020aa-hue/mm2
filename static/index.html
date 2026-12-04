@@ -71,6 +71,16 @@
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.600 2.600 3.800 5.600 3.800 9S14.600 18.400 12 21c-2.600-2.600-3.800-5.600-3.800-9S9.400 5.600 12 3z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9M4 12h13m4 0h-1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="19" cy="12" r="1.6"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="m8.2 8 11.3 9.500M8.200 16 19.500 6.500"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.600 6.100A9.500 9.500 0 0 1 12 6c5 0 8.500 4.200 9.500 6a14 14 0 0 1-2.800 3.400M6.300 7.700A14 14 0 0 0 2.500 12c1 1.800 4.500 6 9.500 6 1.500 0 2.800-.4 4-.9"/><path d="M9.900 10a3 3 0 0 0 4.100 4.100"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.500" width="18" height="15" rx="3"/><path d="m7.500 10 3 2.500-3 2.500M13 15.500h3.500"/></symbol>
+  <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12 18 6"/><circle cx="12" cy="12" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-broom" viewBox="0 0 24 24"><path d="m14.500 3.500 6 6M15.500 8.500l-6 6M9.500 14.500l-5.800 5.800c3.500.8 8-.5 9.800-3.800M3.700 20.300l4.500-4.500"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4.500" rx="1.500"/><path d="M5 8.500V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.500M10 12.500h4"/></symbol>
+  <symbol id="i-cc" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.200 10.200a2.200 2.200 0 1 0 0 3.600M16.200 10.200a2.200 2.200 0 1 0 0 3.600"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="15.500" rx="3"/><path d="M3.500 10h17M8 3v4m8-4v4"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14.500 3v4.500H19M8.500 12h7M8.500 16h5"/></symbol>
 </svg>
 
 <!-- خلفية: موجات نيون ناعمة -->
@@ -106,6 +116,9 @@
     <div class="chips src" id="source-chips" role="tablist">
       <button class="chip active" data-src="youtube"><svg class="ic"><use href="#i-video"/></svg>YouTube</button>
       <button class="chip" data-src="soundcloud"><svg class="ic"><use href="#i-music"/></svg>SoundCloud</button>
+    </div>
+    <div class="chips fx-wrap" id="fx-home-actions" hidden>
+      <button class="chip" id="fx-batch" data-feature="batch" hidden><svg class="ic"><use href="#i-list"/></svg>دفعة روابط / ملف نصي</button>
     </div>
     <div id="clip-banner" class="banner gb" hidden>
       <div><b>رابط منسوخ</b><span id="clip-url" dir="ltr"></span></div>
@@ -145,6 +158,10 @@
     <div class="panel gb menu">
       <button class="mrow" data-go="cookies"><span class="ri"><svg class="ic"><use href="#i-cookie"/></svg></span><span class="rl"><b>ملفات تعريف الارتباط</b><small id="mc-sub">جلسات تسجيل الدخول لكل موقع</small></span><svg class="ic chev"><use href="#i-back"/></svg></button>
       <button class="mrow" data-go="failed"><span class="ri"><svg class="ic"><use href="#i-refresh"/></svg></span><span class="rl"><b>تنزيلات غير مكتملة / فاشلة</b><small id="mf-sub">استئناف من آخر بايت محفوظ</small></span><i id="mf-badge" class="cnt" hidden>0</i><svg class="ic chev"><use href="#i-back"/></svg></button>
+      <button class="mrow" data-go="sources" data-feature="sources" hidden><span class="ri"><svg class="ic"><use href="#i-radar"/></svg></span><span class="rl"><b>مراقبة المصادر</b><small id="msrc-sub">قنوات وقوائم تُنزَّل جديدها تلقائيًا</small></span><svg class="ic chev"><use href="#i-back"/></svg></button>
+      <button class="mrow" data-go="templates" data-feature="templates" hidden><span class="ri"><svg class="ic"><use href="#i-terminal"/></svg></span><span class="rl"><b>قوالب الأوامر</b><small>أوامر yt-dlp مخصصة قابلة للاستخدام عند التنزيل</small></span><svg class="ic chev"><use href="#i-back"/></svg></button>
+      <button class="mrow" data-go="backup" data-feature="backup" hidden><span class="ri"><svg class="ic"><use href="#i-archive"/></svg></span><span class="rl"><b>النسخ الاحتياطي والاستعادة</b><small>الإعدادات والقوالب والمصادر</small></span><svg class="ic chev"><use href="#i-back"/></svg></button>
+      <button class="mrow" data-go="cache" data-feature="cache" hidden><span class="ri"><svg class="ic"><use href="#i-broom"/></svg></span><span class="rl"><b>الملفات المؤقتة</b><small id="mcache-sub">تنظيف المتبقّي من التنزيلات</small></span><svg class="ic chev"><use href="#i-back"/></svg></button>
       <button class="mrow" data-go="settings"><span class="ri"><svg class="ic"><use href="#i-gear"/></svg></span><span class="rl"><b>الإعدادات</b><small>الجودة، الاستئناف، المشاركة</small></span><svg class="ic chev"><use href="#i-back"/></svg></button>
     </div>
     <div class="note gb"><svg class="ic"><use href="#i-shield"/></svg><p>ملفات Cookies تبقى على جهازك مشفّرة ولا تُرسَل لأي جهة، وتُستخدم فقط مع الموقع الذي تخصّه.</p></div>
@@ -173,6 +190,61 @@
       <div class="grow"><h1>غير مكتملة / فاشلة</h1><p id="fl-sum">—</p></div></header>
     <button id="fl-all" class="btn wide" hidden><span>استئناف الكل</span><svg class="ic"><use href="#i-play"/></svg></button>
     <div id="fl-list"></div>
+  </section>
+
+  <!-- ═════ قائمة تشغيل / قناة ═════ -->
+  <section id="view-playlist" class="view">
+    <header class="page-head"><button id="pl-back" class="icon-btn" aria-label="رجوع"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="grow"><h1 id="pl-title">قائمة التشغيل</h1><p id="pl-sub">—</p></div></header>
+    <div id="pl-body"></div>
+  </section>
+
+  <!-- ═════ مراقبة المصادر ═════ -->
+  <section id="view-sources" class="view">
+    <header class="page-head"><button id="src-back" class="icon-btn" aria-label="رجوع"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="grow"><h1>مراقبة المصادر</h1><p>تنزيل الجديد تلقائيًا من القنوات والقوائم</p></div></header>
+    <div id="src-list"></div>
+    <button id="src-add" class="btn big wide"><span>إضافة مصدر</span><svg class="ic"><use href="#i-plus"/></svg></button>
+    <p class="hint"><svg class="ic"><use href="#i-info"/></svg>عند الإضافة تُعدّ العناصر الموجودة «مشاهَدة» فلا تُنزَّل؛ يُنزَّل ما يُنشر بعد ذلك فقط. يعمل الفحص بحسب الفاصل الذي تختاره ولا تبقى خدمة تعمل دون حاجة.</p>
+  </section>
+
+  <!-- ═════ قوالب الأوامر ═════ -->
+  <section id="view-templates" class="view">
+    <header class="page-head"><button id="tpl-back" class="icon-btn" aria-label="رجوع"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="grow"><h1>قوالب الأوامر</h1><p>خيارات yt-dlp مخصصة تظهر في ورقة التنزيل</p></div></header>
+    <div id="tpl-list"></div>
+    <button id="tpl-add" class="btn big wide"><span>قالب جديد</span><svg class="ic"><use href="#i-plus"/></svg></button>
+    <p class="hint"><svg class="ic"><use href="#i-shield"/></svg>تُحجب الخيارات الخطرة (تنفيذ أوامر، ملفات إعداد، مسار الإخراج). مسار الحفظ يتحكم به التطبيق.</p>
+  </section>
+
+  <!-- ═════ النسخ الاحتياطي ═════ -->
+  <section id="view-backup" class="view">
+    <header class="page-head"><button id="bk-back" class="icon-btn" aria-label="رجوع"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="grow"><h1>النسخ الاحتياطي</h1><p>الإعدادات والقوالب والمصادر</p></div></header>
+    <div class="panel gb">
+      <h3 class="panel-title"><span>نسخ احتياطي</span><svg class="ic"><use href="#i-upload"/></svg></h3>
+      <button id="bk-save" class="btn wide"><span>حفظ ملف النسخة</span><svg class="ic"><use href="#i-save"/></svg></button>
+      <button id="bk-copy" class="btn ghost wide"><span>نسخ النص</span><svg class="ic"><use href="#i-copy"/></svg></button>
+      <p class="hint"><svg class="ic"><use href="#i-lock"/></svg>لا تشمل النسخة ملفات Cookies؛ جلسات تسجيل الدخول تبقى على الجهاز فقط.</p>
+    </div>
+    <div class="panel gb">
+      <h3 class="panel-title"><span>استعادة</span><svg class="ic"><use href="#i-refresh"/></svg></h3>
+      <button id="bk-pick" class="btn ghost wide"><span>اختيار ملف نسخة</span><svg class="ic"><use href="#i-folder"/></svg></button>
+      <label class="fld"><span>أو الصق نص النسخة هنا</span><textarea id="bk-text" placeholder="{ ... }"></textarea></label>
+      <button id="bk-restore" class="btn wide"><span>استعادة</span><svg class="ic"><use href="#i-check-c"/></svg></button>
+      <input id="bk-file" type="file" accept=".json,application/json,text/plain,*/*" hidden>
+    </div>
+  </section>
+
+  <!-- ═════ الملفات المؤقتة ═════ -->
+  <section id="view-cache" class="view">
+    <header class="page-head"><button id="ch-back" class="icon-btn" aria-label="رجوع"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="grow"><h1>الملفات المؤقتة</h1><p>تنظيف المتبقّي من التنزيلات</p></div></header>
+    <div class="panel gb">
+      <div class="facts" id="ch-facts"></div>
+      <button id="ch-clear" class="btn wide"><span>تنظيف الآن</span><svg class="ic"><use href="#i-broom"/></svg></button>
+      <p class="hint"><svg class="ic"><use href="#i-info"/></svg>لا يُمسح ما يخصّ تنزيلات جارية أو متوقفة قابلة للاستئناف؛ يُنظَّف المتروك دون صاحب فقط.</p>
+    </div>
   </section>
 
   <!-- ═════ الإعدادات ═════ -->
@@ -239,6 +311,26 @@
       <p class="hint"><svg class="ic"><use href="#i-info"/></svg>لا تدعم كل المواقع الاستئناف من نفس البايت؛ إن لم يدعمه موقع يبدأ التنزيل من جديد ويُعرض لك السبب. بعد «إيقاف إجباري» للتطبيق يُستأنف ما لم يكتمل عند فتحه من جديد.</p>
     </div>
 
+    <div class="panel gb" id="fx-adv" data-feature="extras" hidden>
+      <h3 class="panel-title tab"><span>متقدم</span><svg class="ic"><use href="#i-sliders"/></svg></h3>
+      <div class="list">
+        <div class="row" data-feature="incognito" hidden><span class="ri"><svg class="ic"><use href="#i-eye-off"/></svg></span><span class="rl">وضع التخفّي<small>لا تُحفظ مهام ولا سجلات</small></span>
+          <button id="fx-incog" class="toggle" role="switch" aria-checked="false" aria-label="وضع التخفّي"><i></i></button></div>
+        <label class="row"><span class="ri"><svg class="ic"><use href="#i-folder"/></svg></span><span class="rl">تنظيم الملفات في مجلدات</span>
+          <select id="fx-subfolder"><option value="none">بدون</option><option value="site">حسب الموقع</option><option value="type">حسب النوع</option></select></label>
+        <label class="row"><span class="ri"><svg class="ic"><use href="#i-edit"/></svg></span><span class="rl">قالب اسم الملف</span>
+          <select id="fx-tpl-preset"></select></label>
+        <label class="row" id="fx-tpl-custom-row" hidden><span class="ri"><svg class="ic"><use href="#i-terminal"/></svg></span><span class="rl">قالب مخصص</span>
+          <input id="fx-tpl-custom" type="text" dir="ltr" placeholder="%(title)s"></label>
+        <div class="row" data-feature="automation" hidden><span class="ri"><svg class="ic"><use href="#i-bolt"/></svg></span><span class="rl">نوايا الأتمتة<small>السماح لتطبيقات مثل Tasker ببدء تنزيل</small></span>
+          <button id="fx-auto" class="toggle" role="switch" aria-checked="false" aria-label="نوايا الأتمتة"><i></i></button></div>
+      </div>
+      <p class="hint" id="fx-tpl-preview" dir="auto"></p>
+      <h4 class="h3">الخيارات المتقدمة الافتراضية لكل تنزيل</h4>
+      <div id="fx-defaults"></div>
+      <button id="fx-adv-save" class="btn big wide"><span>حفظ الإعدادات المتقدمة</span><svg class="ic"><use href="#i-check-c"/></svg></button>
+    </div>
+
     <div class="panel gb">
       <h3 class="panel-title tab"><span>المحرك</span><svg class="ic"><use href="#i-cube"/></svg></h3>
       <div class="list">
@@ -291,5 +383,6 @@
 <div id="toast" hidden></div>
 <script src="/static/app.js"></script>
 <script src="/static/cookies.js"></script>
+<script src="/static/features.js"></script>
 </body>
 </html>

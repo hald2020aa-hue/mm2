@@ -40,12 +40,15 @@ object Media {
     }
 
     /** ينسخ الملف إلى التنزيلات ويُرجع الاسم النهائي (قد يضيف MediaStore رقمًا عند التكرار). */
-    fun export(ctx: Context, src: File): String {
+    fun safeDir(s: String): String = s.map { if (it.isLetterOrDigit() || it in " ._-") it else '_' }.joinToString("").trim().trim('.').take(40)
+
+    fun export(ctx: Context, src: File, sub: String? = null): String {
+        val rel = if (sub.isNullOrBlank()) REL else REL + "/" + safeDir(sub).ifEmpty { "other" }
         val cr = ctx.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, src.name)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeOf(src.name))
-            put(MediaStore.MediaColumns.RELATIVE_PATH, REL)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = cr.insert(COLLECTION, values) ?: throw UserError("تعذّر إنشاء الملف في مجلد التنزيلات", 500)
@@ -86,6 +89,7 @@ object Media {
         for (i in 0 until a.length()) {
             val j = a.getJSONObject(i)
             if (!j.isNull("filename")) titles[j.getString("filename")] = j.getString("title") to j.getString("thumbnail")
+            j.optJSONArray("files")?.let { fa -> for (k in 0 until fa.length()) titles.putIfAbsent(fa.getString(k), j.getString("title") to j.getString("thumbnail")) }
         }
         val out = JSONArray()
         for (it in query(ctx)) {

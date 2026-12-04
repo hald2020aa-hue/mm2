@@ -113,7 +113,7 @@ function applyTheme(t) {
   if (NATIVE && window.GrabitNative.setBars) try { window.GrabitNative.setBars(THEME_BG[t]); } catch { /* ok */ }
   document.querySelectorAll("#themes .theme-btn").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
 }
-const S = { open: new Set(), _sig: "", settings: null, source: "youtube", filter: "all", files: [], jobs: [], view: "home", lastClip: "" };
+const S = { open: new Set(), _sig: "", settings: null, source: "youtube", filter: "all", files: [], jobs: [], view: "home", lastClip: "", features: [] };
 try { S.source = localStorage.getItem("src") || "youtube"; S.lastSel = localStorage.getItem("sel") || ""; } catch { /* ok */ }
 
 /* ───────── التنقل ───────── */
@@ -128,6 +128,7 @@ function show(view) {
   if (view === "more") loadMoreView();
   if (view === "cookies" && window.loadCookies) loadCookies();
   if (view === "failed") renderFailed();
+  if (window.FX && FX.onShow) FX.onShow(view);       // شاشات الميزات الجديدة (features.js)
   window.scrollTo(0, 0);
 }
 $$("#tabbar button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
@@ -307,6 +308,13 @@ function renderSheet(info) {
   let sel = pickDefault(info.options, !QUICK || rememberMode());
   let expanded = false;
   const list = el("div");
+  // ميزات متقدمة (features.js): قوالب أوامر مخصصة كخيارات x:<id> + لوحة الخيارات المتقدمة + قائمة التشغيل
+  const tplOpts = [];
+  const allOpts = () => info.options.concat(tplOpts);
+  const ed = window.FX && FX.has("extras") ? FX.extrasEditor(S.settings && S.settings.extras_default, { info, kind: sel.startsWith("a:") ? "audio" : "video" }) : null;
+  const adv = ed ? FX.advBlock(ed) : null;
+  const plBtn = window.FX ? FX.playlistBtn(info, ed) : null;
+  const labelNow = (id) => (allOpts().find((o) => o.id === id) || {}).label || id;
   const btn = el("button", { class: "btn big" }, el("span", { text: "تنزيل" }), ic("dl"));
   const shareTitle = QUICK ? el("div", { class: "sh-share-title" },
     el("div", {}, el("b", { text: info.options.some((o) => o.kind === "video") ? "تنزيل الفيديو بصيغة" : "تنزيل الصوت بصيغة" }),
@@ -316,7 +324,7 @@ function renderSheet(info) {
   // ترتيب العناصر مقصود لواجهة RTL: الأيقونة يمينًا، والحجم ثم زر الاختيار يسارًا.
   const row = (o) => el("button", { class: "opt", role: "radio", "aria-checked": String(o.id === sel),
     onclick: () => { sel = o.id; draw(); } },
-    el("span", { class: "kind" }, ic(o.kind === "audio" ? "music" : "video")),
+    el("span", { class: "kind" }, ic(o.cmd ? "terminal" : o.kind === "audio" ? "music" : "video")),
     el("span", { class: "lbl" }, el("b", { text: o.label }), o.note ? el("small", { text: o.note }) : null),
     o.size ? el("span", { class: "sz", text: "≈ " + fmtSize(o.size) }) : null,
     el("span", { class: "radio" }));
@@ -328,6 +336,8 @@ function renderSheet(info) {
       const os = info.options.filter((o) => o.kind === kind && shown(o));
       if (os.length) out.push(el("div", { class: "group" }, ic(kind === "audio" ? "music" : "video"), title), ...os.map(row));
     }
+    if (tplOpts.length) out.push(el("div", { class: "group" }, ic("terminal"), "قالب أمر مخصص"), ...tplOpts.map(row));
+    if (ed) ed.setKind(sel.startsWith("a:") ? "audio" : sel.startsWith("x:") ? "custom" : "video");
     const hidden = info.options.filter((o) => !shown(o)).length;
     if (hidden || expanded)
       out.push(el("button", { class: "more", onclick: () => { expanded = !expanded; draw(); } },
@@ -336,28 +346,35 @@ function renderSheet(info) {
     list.replaceChildren(...out);
   }
   draw();
+  if (window.FX && FX.has("templates")) FX.loadTemplates().then((ts) => {
+    tplOpts.push(...ts.map((t) => ({ id: "x:" + t.id, kind: "video", cmd: true, label: t.name, note: "قالب أمر مخصص", size: 0, primary: true })));
+    if (tplOpts.length && body.contains(list)) draw();
+  });
 
   btn.onclick = async () => {
+    if (ed) { const bad = ed.validate(); if (bad) { ed.open(); return toast(bad); } }
     btn.disabled = true;
     try {
-      const res = await api("/api/download", { method: "POST", body: { url: info.url, option: sel } });
+      const extras = ed ? ed.get() : null;
+      const res = await api("/api/download", { method: "POST", body: { url: info.url, option: sel, ...(extras ? { extras } : {}) } });
       if (S.settings) S.settings.last_option = sel;
       if (!QUICK) {
         S.lastSel = sel;
         try { localStorage.setItem("sel", sel); } catch { /* ok */ }
       }
-      if (QUICK) return quitQuick(dupNote(res, `بدأ التنزيل ✓ (${labelOf(info, sel)}) — تابعه من إشعار صاروخ SSS`));
+      const later = extras && extras.schedule > Date.now();
+      if (QUICK) return quitQuick(dupNote(res, later ? "تمت الجدولة ✓ — سيبدأ في الوقت المحدد" : `بدأ التنزيل ✓ (${labelNow(sel)}) — تابعه من إشعار صاروخ SSS`));
       closeSheet();
-      toast("بدأ التنزيل", { label: "عرض", fn: () => show("library") });
+      toast(later ? "تمت الجدولة ✓" : "بدأ التنزيل", { label: "عرض", fn: () => show("library") });
       poll(true);
     } catch (err) { toast(err.message); btn.disabled = false; }
   };
-  body.replaceChildren(...[QUICK ? qHeader(info.site_name) : null, shareTitle, head(info), list,
+  body.replaceChildren(...[QUICK ? qHeader(info.site_name) : null, shareTitle, head(info), list, adv, plBtn,
     el("div", { class: "sh-actions" }, btn)].filter(Boolean));
 }
 
 /* ───────── التنزيلات الجارية + المكتبة ───────── */
-const LIVE = ["queued", "downloading", "processing", "waiting", "paused"];
+const LIVE = ["queued", "downloading", "processing", "waiting", "paused", "scheduled"];
 const ACTIVE = ["queued", "downloading", "processing", "waiting"];
 const post = (path) => api(path, { method: "POST" }).then(() => poll(true)).catch((e) => toast(e.message));
 const stat = (icon, text) => el("span", {}, ic(icon), text);
@@ -378,15 +395,22 @@ function jobCard(j) {
   }
   if (j.status === "paused")
     acts.push(el("button", { class: "alt", onclick: () => post(`/api/jobs/${j.id}/resume`) }, ic("play"), "استئناف"));
+  if (j.status === "scheduled")
+    acts.push(el("button", { class: "alt", onclick: () => post(`/api/jobs/${j.id}/start-now`) }, ic("play"), "ابدأ الآن"));
   if (live) acts.push(el("button", { onclick: () => post(`/api/jobs/${j.id}/cancel`) }, ic("x"), "إلغاء"));
+  if (j.has_log && window.FX) acts.push(el("button", { class: "alt", onclick: () => FX.showLog(j) }, ic("log"), "السجل"));
   if (j.status === "error" || j.status === "canceled") {
     acts.push(el("button", { class: "alt", onclick: () => post(`/api/jobs/${j.id}/retry`) }, ic(j.resumable ? "play" : "refresh"), j.resumable ? "استئناف" : "إعادة المحاولة"));
     acts.push(el("button", { onclick: () => api(`/api/jobs/${j.id}`, { method: "DELETE" }).then(() => poll(true)) }, ic("trash"), "إزالة"));
   }
   const statusText = { queued: j.note || "في الانتظار…", processing: "جارٍ المعالجة…", paused: j.note || "متوقف مؤقتًا", canceled: "أُلغي",
-    error: j.error || "فشل", done: "اكتمل", waiting: j.note || "بانتظار إعادة المحاولة…" }[j.status];
+    error: j.error || "فشل", done: "اكتمل", waiting: j.note || "بانتظار إعادة المحاولة…",
+    scheduled: "مجدول: " + (j.scheduled_at ? new Date(j.scheduled_at).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" }) : "—") }[j.status];
   const pills = [el("span", { class: "pill" }, ic(j.kind === "audio" ? "music" : "video"), kindName), el("span", { class: "pill", text: j.label })];
   if (j.site) pills.push(el("span", { class: "pill" }, ic("globe"), j.site));
+  if (j.files && j.files.length > 1) pills.push(el("span", { class: "pill" }, ic("layers"), j.files.length + " ملفات"));
+  if (j.incognito) pills.push(el("span", { class: "pill" }, ic("eye-off"), "تخفّي"));
+  if (j.status === "scheduled") pills.push(el("span", { class: "pill" }, ic("calendar"), "مجدول"));
   if (j.cookie_state === "used") pills.push(el("span", { class: "pill ck-pill" }, ic("cookie"), j.cookie_label || "Cookies"));
   else if (j.cookie_state === "expired") pills.push(el("span", { class: "pill ck-bad" }, ic("cookie"), "Cookies منتهية"));
   const keep = (j.status === "error" || j.status === "paused" || j.status === "waiting") && j.partial > 0
@@ -394,7 +418,7 @@ function jobCard(j) {
   return el("div", { class: "job gb" + (j.status === "waiting" ? " wait" : "") },
     el("div", { class: "top" }, thumbEl(j.thumbnail, fmtDur(j.duration)),
       el("div", { class: "meta" }, el("div", { class: "t", text: j.title, dir: "auto" }), el("div", { class: "pills" }, pills))),
-    live ? el("div", { class: "prow" },
+    live && j.status !== "scheduled" ? el("div", { class: "prow" },
       el("div", { class: "bar" + (j.status === "processing" ? " proc" : (j.status === "paused" || j.status === "waiting") ? " paused" : "") },
         el("div", { style: `width:${j.status === "processing" ? 100 : pct}%` })),
       el("div", { class: "pct", text: j.status === "processing" ? "…" : pct + "%" })) : null,
@@ -526,6 +550,8 @@ async function loadSettingsView() {
     $("#st-ffmpeg").textContent = st.ffmpeg ? "متوفر ✓" : "غير موجود ✗";
     $("#ab-ver").textContent = st.version || "—";
     $("#ab-eng").textContent = st.engine || "—";
+    if (st.features) { S.features = st.features; if (window.FX) FX.applyFeatures(); }
+    if (window.FX) FX.loadSettings(s);
     updateNotifRow();
   } catch (e) { toast(e.message); }
 }
@@ -808,6 +834,7 @@ window.grabitBack = () => {                       // true = استهلكت ال�
   if (!$("#sheet").hidden) { closeSheet(); return true; }
   if (!$("#dlg").hidden) { closeDlg(); return true; }
   if (S.view === "cookies" || S.view === "failed") { show("more"); return true; }
+  if (window.FX && FX.SUBVIEWS[S.view]) { show(FX.SUBVIEWS[S.view]); return true; }
   if (S.view !== "home") { show("home"); return true; }
   if ($("#results").childElementCount || $("#q").value) {
     $("#q").value = ""; $("#results").replaceChildren(); $("#shortcuts-wrap").hidden = false; return true;
@@ -818,6 +845,9 @@ window.grabitBack = () => {                       // true = استهلكت ال�
 /* ───────── البدء ───────── */
 (async function init() {
   try { S.settings = await api("/api/settings"); } catch { /* ok */ }
+  // الميزات المتاحة في هذا المحرك (غائبة في نسخة Python/PWA ⇒ تُخفى واجهاتها)
+  try { S.features = (await api("/api/status")).features || []; } catch { S.features = []; }
+  if (window.FX) FX.applyFeatures();
   const p = new URLSearchParams(location.search);
   const shared = extractUrl([p.get("url"), p.get("text"), p.get("title")].join(" "));
   if (p.has("token") || shared) history.replaceState(null, "", "/");

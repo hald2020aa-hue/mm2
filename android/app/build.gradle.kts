@@ -13,8 +13,8 @@ android {
         applicationId = "com.nn7.grabit"
         minSdk = 29          // Android 10+: حفظ الملفات عبر MediaStore بلا أذونات تخزين
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
         // رقم الإيداع: يستخدمه التطبيق لمعرفة إن كان هناك إصدار أحدث في Releases
         buildConfigField("String", "GIT_SHA", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "dev"}\"")
     }
@@ -85,6 +85,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("androidx.work:work-runtime:2.9.1")   // فحص المصادر المراقَبة دوريًا
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl")
 
